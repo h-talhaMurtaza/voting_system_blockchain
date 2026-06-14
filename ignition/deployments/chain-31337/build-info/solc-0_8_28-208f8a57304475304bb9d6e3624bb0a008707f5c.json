@@ -1,0 +1,49 @@
+{
+  "_format": "hh3-sol-build-info-1",
+  "id": "solc-0_8_28-208f8a57304475304bb9d6e3624bb0a008707f5c",
+  "solcVersion": "0.8.28",
+  "solcLongVersion": "0.8.28+commit.7893614a",
+  "compilerType": "solc",
+  "toolVersions": {
+    "hardhat": "3.9.0"
+  },
+  "userSourceNameMap": {
+    "contracts/VotingSystem.sol": "project/contracts/VotingSystem.sol"
+  },
+  "input": {
+    "language": "Solidity",
+    "settings": {
+      "evmVersion": "cancun",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "outputSelection": {
+        "*": {
+          "": [
+            "ast"
+          ],
+          "*": [
+            "abi",
+            "evm.bytecode.linkReferences",
+            "evm.bytecode.object",
+            "evm.bytecode.opcodes",
+            "evm.bytecode.sourceMap",
+            "evm.deployedBytecode.immutableReferences",
+            "evm.deployedBytecode.linkReferences",
+            "evm.deployedBytecode.object",
+            "evm.deployedBytecode.opcodes",
+            "evm.deployedBytecode.sourceMap",
+            "evm.methodIdentifiers"
+          ]
+        }
+      },
+      "remappings": []
+    },
+    "sources": {
+      "project/contracts/VotingSystem.sol": {
+        "content": "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.28;\n\n/**\n * @title VotingSystem\n * @author ChainVote\n * @notice A decentralized voting platform where anyone can create polls\n *         with on-chain voter eligibility based on wallet addresses.\n */\ncontract VotingSystem {\n    // ─────────────────────────────────────────────────────────────\n    //  Structs\n    // ─────────────────────────────────────────────────────────────\n\n    /// @notice Metadata for a single voting poll.\n    struct Poll {\n        uint256 id;\n        string title;\n        string description;\n        address creator;\n        uint256 startTime;  // Unix timestamp\n        uint256 endTime;    // Unix timestamp\n        bool exists;\n    }\n\n    /// @notice A candidate / option inside a poll.\n    struct Candidate {\n        uint256 id;\n        string name;\n        uint256 voteCount;\n    }\n\n    // ─────────────────────────────────────────────────────────────\n    //  State\n    // ─────────────────────────────────────────────────────────────\n\n    /// @dev Auto-incrementing poll counter (starts at 1).\n    uint256 private _pollCount;\n\n    /// @notice pollId => Poll metadata\n    mapping(uint256 => Poll) public polls;\n\n    /// @notice pollId => list of candidates\n    mapping(uint256 => Candidate[]) private _candidates;\n\n    /// @notice pollId => voter address => isEligible\n    mapping(uint256 => mapping(address => bool)) private _eligibleVoters;\n\n    /// @notice pollId => voter address => hasVoted\n    mapping(uint256 => mapping(address => bool)) private _hasVoted;\n\n    // ─────────────────────────────────────────────────────────────\n    //  Events\n    // ─────────────────────────────────────────────────────────────\n\n    /// @notice Emitted when a new poll is created.\n    event PollCreated(\n        uint256 indexed pollId,\n        address indexed creator,\n        string title,\n        uint256 startTime,\n        uint256 endTime\n    );\n\n    /// @notice Emitted when a vote is cast.\n    event VoteCast(\n        uint256 indexed pollId,\n        address indexed voter,\n        uint256 candidateIndex\n    );\n\n    // ─────────────────────────────────────────────────────────────\n    //  Write Functions\n    // ─────────────────────────────────────────────────────────────\n\n    /**\n     * @notice Create a new voting poll.\n     */\n    function createPoll(\n        string calldata title,\n        string calldata description,\n        string[] calldata candidateNames,\n        uint256 startTime,\n        uint256 endTime,\n        address[] calldata voterAddresses\n    ) external returns (uint256 pollId) {\n        require(bytes(title).length > 0, \"Title cannot be empty\");\n        require(candidateNames.length >= 2, \"At least 2 candidates required\");\n        require(startTime < endTime, \"Start time must be before end time\");\n        require(endTime > block.timestamp, \"End time must be in the future\");\n        require(voterAddresses.length > 0, \"At least one voter required\");\n\n        _pollCount++;\n        pollId = _pollCount;\n\n        polls[pollId] = Poll({\n            id:          pollId,\n            title:       title,\n            description: description,\n            creator:     msg.sender,\n            startTime:   startTime,\n            endTime:     endTime,\n            exists:      true\n        });\n\n        for (uint256 i = 0; i < candidateNames.length; i++) {\n            _candidates[pollId].push(Candidate({\n                id:        i,\n                name:      candidateNames[i],\n                voteCount: 0\n            }));\n        }\n\n        for (uint256 i = 0; i < voterAddresses.length; i++) {\n            require(voterAddresses[i] != address(0), \"Invalid voter address\");\n            _eligibleVoters[pollId][voterAddresses[i]] = true;\n        }\n\n        emit PollCreated(pollId, msg.sender, title, startTime, endTime);\n    }\n\n    /**\n     * @notice Cast a vote for a candidate in a poll.\n     */\n    function castVote(uint256 pollId, uint256 candidateIndex) external {\n        Poll storage poll = polls[pollId];\n        require(poll.exists, \"Poll does not exist\");\n        require(block.timestamp >= poll.startTime, \"Voting has not started yet\");\n        require(block.timestamp <= poll.endTime,   \"Voting has ended\");\n        require(_eligibleVoters[pollId][msg.sender], \"You are not an eligible voter\");\n        require(!_hasVoted[pollId][msg.sender],      \"You have already voted\");\n        require(candidateIndex < _candidates[pollId].length, \"Invalid candidate index\");\n\n        _hasVoted[pollId][msg.sender] = true;\n        _candidates[pollId][candidateIndex].voteCount++;\n\n        emit VoteCast(pollId, msg.sender, candidateIndex);\n    }\n\n    // ─────────────────────────────────────────────────────────────\n    //  Read Functions\n    // ─────────────────────────────────────────────────────────────\n\n    function getPoll(uint256 pollId)\n        external\n        view\n        returns (\n            uint256 id,\n            string memory title,\n            string memory description,\n            address creator,\n            uint256 startTime,\n            uint256 endTime\n        )\n    {\n        Poll storage poll = polls[pollId];\n        require(poll.exists, \"Poll does not exist\");\n        return (poll.id, poll.title, poll.description, poll.creator, poll.startTime, poll.endTime);\n    }\n\n    function getCandidates(uint256 pollId)\n        external\n        view\n        returns (Candidate[] memory)\n    {\n        require(polls[pollId].exists, \"Poll does not exist\");\n        return _candidates[pollId];\n    }\n\n    function isEligibleVoter(uint256 pollId, address voter)\n        external\n        view\n        returns (bool)\n    {\n        return _eligibleVoters[pollId][voter];\n    }\n\n    function hasUserVoted(uint256 pollId, address voter)\n        external\n        view\n        returns (bool)\n    {\n        return _hasVoted[pollId][voter];\n    }\n\n    function getResults(uint256 pollId)\n        external\n        view\n        returns (Candidate[] memory)\n    {\n        Poll storage poll = polls[pollId];\n        require(poll.exists, \"Poll does not exist\");\n        require(block.timestamp > poll.endTime, \"Poll has not ended yet\");\n        return _candidates[pollId];\n    }\n\n    function getPollCount() external view returns (uint256) {\n        return _pollCount;\n    }\n}\n"
+      }
+    }
+  }
+}
